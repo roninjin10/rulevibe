@@ -7,6 +7,7 @@ export function define(name, schema, fields, mode, rules) {
     const facts = Object.freeze(decode(input))
     const steps = []
     const hits = []
+    const matchedTables = new Set()
     let fallback
     for (const rule of rules) {
       const { when, then, ...meta } = rule
@@ -15,7 +16,8 @@ export function define(name, schema, fields, mode, rules) {
         continue
       }
       const evaluated = mode !== "firstMatch" || hits.length === 0
-      const matched = evaluated ? when(facts) : null
+      const matched = evaluated ? !matchedTables.has(rule.table) && when(facts) : null
+      if (matched && rule.table) matchedTables.add(rule.table)
       if (matched) hits.push(rule)
       steps.push({ ...meta, matched, won: false })
     }

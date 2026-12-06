@@ -62,3 +62,22 @@ test("the pricing loophole shrinks and replays against the same schema",()=>{
   assert.match(again,/Falsified.*Replay/)
   assert.match(again,/"seats":501,/)
 })
+
+test("wildcard rows only claim combinations left by earlier rows",()=>{
+  const r={then:()=>1,when:()=>true,table:"A",name:"Exact",priority:1}
+  const e=define("Demo",Schema.Boolean,[],"highestPriority",[r,{...r,name:"Rest",priority:9,then:()=>2}])
+  assert.equal(e.decide(true).outcome,1)
+})
+test("aliases, mutable captures and computed random access are rejected",()=>{
+  for (const [prefix,guard] of [['const m = Math','m.random() > 0'],['let flag = false','flag'],['import { flip } from "./external.js"','flip()'],['','Math["ran"+"dom"]() > 0']]) {
+    const a=compile(prefix+"\n"+source(fixture("type")).replace("x.flga",guard))
+    assert.equal(a.diagnostics[0]?.code,"RV1004",guard)
+  }
+})
+test("multiple clauses preserve their own source lines",()=>{
+  const a=compile(source(fixture("type")).replace("x.flga","x.flag")+
+    '\nscenario "Simple" {\n given {flag:true}\n expect ResultCode.Yes()\n}\nproperty "Truth" {\n forall (x: Input)\n assert x.flag || !x.flag\n}')
+  assert.deepEqual(a.diagnostics,[])
+  assert.match(a.code,/given: \{flag:true\},\n expected: ResultCode.Yes/)
+  assert.match(a.code,/Experimental.Fuzz.run\(Input,.*\n assert|Experimental.Fuzz.run\(Input,.*\n x.flag/)
+})

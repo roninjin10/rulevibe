@@ -21,6 +21,7 @@ jobs:
       - run: npm run verify
       - run: npm test
       - run: npm run fuzz
+      - run: node test/exhaustive.mjs
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run explore
       - uses: actions/upload-artifact@v4

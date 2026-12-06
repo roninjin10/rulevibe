@@ -30,14 +30,24 @@ function fields(body, error) {
       return {name,min,max}
     }
     if (type === "boolean") return {name,values:[false,true]}
-    if (/^"[^"]*"(\s*\|\s*"[^"]*")*$/.test(type)) return {name,values:type.split("|").map(v=>JSON.parse(v))}
+    const alternatives = tokens(type)
+    if (alternatives.length && alternatives.every((t,i)=>i%2 ? t.word==="|" : /^["']/.test(t.word)))
+      return {name, values:alternatives.filter((_,i)=>!(i%2)).map(t=>t.value)}
     return {name}
   })
 }
 
 function findAmbient(expr) {
-  const bad = /^(Date|performance|crypto|process|globalThis|window|document|fetch|require|import|eval|Function|Random|Clock|console|setTimeout|setInterval|constructor|Intl|Deno|Bun|navigator|location|random|randomUUID|now|currentTimeMillis)$/
-  return tokens(expr).find(t => bad.test(t.word) || bad.test(t.word.startsWith('"') || t.word.startsWith("'") ? t.value : ""))
+  const bad = /^(Atomics|SharedArrayBuffer|WebAssembly|Reflect|Proxy|performance|toLocaleString|localeCompare|setImmediate|queueMicrotask|Worker|WebSocket|XMLHttpRequest|localStorage|sessionStorage|Date|performance|crypto|process|globalThis|window|document|fetch|require|import|eval|Function|Random|Clock|console|setTimeout|setInterval|constructor|Intl|Deno|Bun|navigator|location|random|randomUUID|now|currentTimeMillis)$/
+  const items=tokens(expr)
+  return items.some(({word,value},i)=>{
+    const token=word.includes("\\u") ? value : word
+    if (token==="Math" && items[i+1]?.word!==".") return true
+    if (["++","--","+=","-=","*=","/=","||=","&&=","??="].includes(word)) return true
+    if (word==="=" && items[i-1]?.word!==">" && !["const","let"].includes(items[i-2]?.word)) return true
+    if (word==="[" && items[i-1]?.word===".") return true
+    return bad.test(token) || (items[i-1]?.word==="[" && bad.test(value))
+  })
 }
 
 export function lower({source, fileName}) {
@@ -51,17 +61,28 @@ export function lower({source, fileName}) {
     byLine[index].push({...t,at:t.at-offset,end:t.end-offset})
   }
   let engine, table, imported=false, last, fact, body=[]
-  const helpers = new Map()
+  const helpers = new Map(), external=new Set()
+  let block
+  // Treat imported implementations and module-level mutable variables as opaque.
+  // Their initializers can read a clock before any guard executes.
   // Follow local helper calls and aliases even when the function occurs after its rule.
   const module = ts.createSourceFile(fileName+".ts",source,ts.ScriptTarget.Latest,true)
   function collect(n) {
+    if (ts.isImportDeclaration(n)) {
+      const clause=n.importClause, bindings=clause?.namedBindings
+      if (clause?.name) external.add(clause.name.text)
+      if (bindings && ts.isNamespaceImport(bindings)) external.add(bindings.name.text)
+      else if (bindings) for (const b of bindings.elements) external.add(b.name.text)
+    }
+    if (ts.isVariableStatement(n) && ts.isSourceFile(n.parent) && !(n.declarationList.flags & ts.NodeFlags.Const))
+      for (const d of n.declarationList.declarations) external.add(d.name.getText(module))
     if ((ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n)) && n.name && ts.isIdentifier(n.name))
-      helpers.set(n.name.text,n.getText(module))
+      helpers.set(n.name.text,ts.isVariableDeclaration(n) ? n.initializer?.getText(module)??'' : n.getText(module))
     ts.forEachChild(n,collect)
   }
   collect(module)
   function unsafe(expr, seen=new Set()) {
-    if (findAmbient(expr)) return true
+    if (findAmbient(expr) || tokens(expr).some(t=>external.has(t.word))) return true
     for (const {word} of tokens(expr)) if (helpers.has(word) && !seen.has(word)) {
       seen.add(word)
       if (unsafe(helpers.get(word),seen)) return true
@@ -85,6 +106,24 @@ export function lower({source, fileName}) {
         to=b+piece.length
       }
     }
+    let m
+    if (block) {
+      if (text==="}") {
+        if (block.phase!==2) error("RV1005","Incomplete "+block.kind)
+        emit(block.kind==="scenario" ? scenarioEnd() : "), {seed, executions, replay}) };")
+        block=undefined
+      } else if (block.kind==="scenario" && block.phase===0 && (m=/^given\s+(.+)$/.exec(text))) {
+        emit("given: "+m[1]+",",m[1]); block.phase++
+      } else if (block.kind==="scenario" && block.phase===1 && (m=/^expect\s+(.+)$/.exec(text))) {
+        emit("expected: "+m[1],m[1]); block.phase++
+      } else if (block.kind==="property" && block.phase===0 && (m=/^forall\s*\((\w+)\s*:\s*(\w+)\)$/.exec(text))) {
+        emit("run: (seed:number, executions:number, replay?:string) => Experimental.Fuzz.run("+m[2]+", ("+m[1]+": "+m[2]+"): boolean => (",m[1],m[2]); block.phase++
+      } else if (block.kind==="property" && block.phase===1 && (m=/^assert\s+(.+)$/.exec(text))) {
+        emit(m[1],m[1]); block.phase++
+      } else error("RV1005","Unexpected "+block.kind+" clause")
+      continue
+    }
+    function scenarioEnd() { return " } satisfies { name:string; engine:typeof "+last+"; given:Parameters<typeof "+last+".decide>[0]; expected:ReturnType<typeof "+last+".decide>['outcome'] };" }
     if (fact) {
       if (text==="}") {
         facts.set(fact,fields(body.join("\n"),error))
@@ -92,7 +131,6 @@ export function lower({source, fileName}) {
       } else body.push(text)
       continue
     }
-    let m
     if (!engine) {
       if (first.depth!==0) continue
       if ((m=/^(?:export\s+)?(fact|outcome)\s+(\w+)\s*(\{.*)$/.exec(text))) {
@@ -111,10 +149,14 @@ export function lower({source, fileName}) {
         emit(prefix+"export const "+name+" = __rvDefine<"+type+", "+out+", "+json(tail.trim().replace(/^mode\s+|;$/g,"")||"firstMatch")+">("+json(name)+", "+type+", "+json(engine.fields)+",",name,type,out)
         engine.header=i
         if (tail.trim()) mode(tail.trim().replace(/;$/,""),true)
+      } else if ((m=/^(scenario|property)\s+("(?:[^"\\]|\\.)*")\s*\{$/.exec(text))) {
+        block={kind:m[1],phase:0}
+        if (!last && m[1]==="scenario") error("RV1005","A scenario follows its ruleset")
+        emit("export const __"+m[1]+line+" = { name: "+m[2]+", "+(m[1]==="scenario"?"engine: "+last+",":""),m[2])
       } else if ((m=/^scenario\s+("(?:[^"\\]|\\.)*")\s*\{\s*given\s+(.+)\s+expect\s+(.+)\s*\}$/.exec(text))) {
         const [,title,given,expect]=m
         if (!last) error("RV1005","A scenario follows its ruleset")
-        emit("export const __scenario"+line+" = { name: "+title+", engine: "+last+", given: "+given+", expected: "+expect.trim()+" } satisfies { name:string; engine:typeof "+last+"; given:Parameters<typeof "+last+".decide>[0]; expected:ReturnType<typeof "+last+".decide>['outcome'] };",title,given,expect.trim())
+        emit("export const __scenario"+line+" = { name: "+title+", engine: "+last+", given: "+given+", expected: "+expect.trim()+scenarioEnd(),title,given,expect.trim())
       } else if ((m=/^property\s+("(?:[^"\\]|\\.)*")\s*\{\s*forall\s*\((\w+)\s*:\s*(\w+)\)\s+assert\s+(.+)\s*\}$/.exec(text))) {
         const [,title,arg,type,assertion]=m
         emit("export const __property"+line+" = { name: "+title+", run: (seed:number, executions:number, replay?:string) => Experimental.Fuzz.run("+type+", ("+arg+": "+type+"): boolean => ("+assertion.trim()+"), {seed, executions, replay}) };",title,arg,type,assertion.trim())
@@ -137,6 +179,7 @@ export function lower({source, fileName}) {
     if (text==="}") {
       if (table) {
         if (table.remaining.length) error("RV1001","Uncovered "+table.name+" row "+json(table.remaining[0]))
+        else engine.total=true
         table=undefined
         emit("")
       } else {
@@ -172,7 +215,11 @@ export function lower({source, fileName}) {
     if (table) {
       m=/^\((.+)\)\s*(?:priority\s+(-?\d+))?$/.exec(head)
       if (!m) {error("RV1005","Expected (values) priority N");continue}
-      const cells=m[1].split(",").map(v=>v.trim())
+      const parts=tokens(m[1])
+      if (parts.some((t,i)=>i%2 ? t.word!=="," : !/^["']/.test(t.word) && !["true","false","_"].includes(t.word))) {
+        error("RV1005","Expected literal table cells or _");continue
+      }
+      const cells=parts.filter((_,i)=>!(i%2)).map(t=>/^["']/.test(t.word)?json(t.value):t.word)
       const key=cells.join(",")
       if (table.seen.has(key)) error("RV1002","Duplicate table row")
       table.seen.add(key)
@@ -190,7 +237,10 @@ export function lower({source, fileName}) {
       name=m[1]; priority=Number(m[2]); guard=m[3]
       if (guard==="true") engine.total=true
     }
-    const key=priority+":"+json(tokens(guard).map(t=>t.word))
+    if (!Number.isSafeInteger(priority)) error("RV1005","Priority must be a safe integer")
+    const terms=tokens(guard)
+    while (terms[0]?.word==="(" && terms.at(-1)?.word===")" && terms.slice(1,-1).every(t=>t.depth>0)) {terms.shift();terms.pop()}
+    const key=priority+":"+json(terms.map(t=>t.word))
     if (engine.names.has(name) || engine.guards.has(key)) error("RV1002","Duplicate name or identical guard at priority "+priority)
     engine.names.add(name); engine.guards.add(key)
     if (unsafe(guard) || unsafe(expr)) error("RV1004","Ambient state in "+name)
@@ -198,6 +248,6 @@ export function lower({source, fileName}) {
     const when=fallback?"":"when: ("+engine.arg+"): boolean => ("+guard+"), "
     emit("{ "+when+"then: ("+engine.arg+"): "+engine.out+" => ("+expr+"), ..."+json(meta)+" },",...(fallback||table?[]:[guard]),expr,why)
   }
-  if (engine || fact) diagnostics.push({line:lines.length,code:"RV1005",message:"Unclosed declaration"})
+  if (engine || fact || block) diagnostics.push({line:lines.length,code:"RV1005",message:"Unclosed declaration"})
   return {code:code.join("\n"),diagnostics,segments}
 }
