@@ -3,3 +3,6 @@ dist/
 *.d.vibe.ts
 .rulevibe-*/
 *.tgz
+
+.vibelang-sidecar-*.owner
+*.rule.d.ts

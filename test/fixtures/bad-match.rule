@@ -1,0 +1,8 @@
+fact Input { flag: boolean }
+outcome ResultCode { Yes; No }
+ruleset Decide(x: Input) -> ResultCode {
+  mode firstMatch
+  rule Check priority 10 when x.flag => ResultCode.Yes() reason "Flag set"
+  fallback => ResultCode.No() reason "Default"
+}
+function partial(o: ResultCode) { return match (o) { when { _tag: "Yes" }: true; } }

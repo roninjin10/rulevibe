@@ -1,0 +1,6 @@
+fact Input { flag: boolean }
+outcome ResultCode { Yes; No }
+ruleset Decide(x: Input) -> ResultCode {
+  mode firstMatch
+  rule Check priority 10 when x.flag => ResultCode.Yes() reason "Flag set"
+}

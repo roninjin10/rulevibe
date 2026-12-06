@@ -26,16 +26,15 @@ function compile(modules) {
   const tmp=fs.mkdtempSync(".rulevibe-"), cleanup=[]
   try {
     for (const {file,code} of modules) {
-      const p=file+".vibe", side=file+".d.vibe.ts"
-      if (fs.existsSync(side)) throw Error("Refusing to overwrite "+side)
+      const p=file+".vibe"
       fs.writeFileSync(p,code,{flag:"wx"})
-      cleanup.push(p,side)
+      cleanup.push(p)
     }
     const config=path.join(tmp,"tsconfig.json")
     fs.writeFileSync(config,JSON.stringify({
       compilerOptions:{target:"ES2023",module:"NodeNext",strict:true,skipLibCheck:true,
-        declaration:true,noEmitOnError:true,rootDir:"..",outDir:"../dist"},
-      vibe:{experimental:["builtins"]},files:files.map(f=>"../"+f+".vibe")
+        declaration:false,noEmitOnError:true,rootDir:"..",outDir:"../dist"},
+      vibe:{experimental:["builtins"],sidecarDir:"./sidecars"},files:files.map(f=>"../"+f+".vibe")
     }))
     const exe=fileURLToPath(import.meta.resolve("vibelang/package.json"))
     const bin=JSON.parse(read(exe)).bin.vibe
@@ -44,7 +43,7 @@ function compile(modules) {
     const output=mapDiagnostic(r.stdout+r.stderr,modules)
     if (output) console.error(output.trimEnd())
     if (r.status!==0) throw Error("Vibe check failed")
-    if (command!=="check") for (const file of files) fs.copyFileSync(file+".d.vibe.ts","dist/"+file+".d.vibe.ts")
+    if (command!=="check") for (const file of files) fs.copyFileSync(path.join(tmp,"sidecars",file+".d.vibe.ts"),"dist/"+file+".d.vibe.ts")
   } finally {
     for (const p of cleanup) fs.rmSync(p,{force:true})
     fs.rmSync(tmp,{recursive:true,force:true})

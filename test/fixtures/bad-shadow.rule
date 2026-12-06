@@ -1,0 +1,10 @@
+fact Input { flag: boolean }
+outcome ResultCode { Yes; No }
+ruleset Decide(x: Input) -> ResultCode {
+  mode firstMatch
+  table Gate on (flag) {
+    (_) => ResultCode.Yes() reason "Pass"
+    (false) => ResultCode.No() reason "Shadowed"
+  }
+  fallback => ResultCode.No() reason "Default"
+}
