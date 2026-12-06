@@ -1,0 +1,41 @@
+{
+  "name": "rulevibe",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Auditable decisions and replayable properties on VibeLang",
+  "license": "MIT",
+  "repository": "github:roninjin10/rulevibe",
+  "bin": {
+    "rulevibe": "./bin/rulevibe.mjs"
+  },
+  "exports": {
+    "./lower": "./src/lower.mjs",
+    "./runtime": "./src/runtime.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "examples",
+    "SKILL.md",
+    "docs/language.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node bin/rulevibe.mjs check examples/*.rule",
+    "build": "node bin/rulevibe.mjs build examples/*.rule",
+    "test": "node bin/rulevibe.mjs test examples/*.rule",
+    "fuzz": "node bin/rulevibe.mjs fuzz examples/*.rule",
+    "explore": "node bin/rulevibe.mjs explore examples/*.rule",
+    "verify": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "effect": "^4.1.0",
+    "vibelang": "0.0.16",
+    "vibelang-runtime": "0.0.16",
+    "esbuild": "^0.27.0",
+    "typescript": "^5.9.3",
+    "playwright": "^1.56.0"
+  }
+}

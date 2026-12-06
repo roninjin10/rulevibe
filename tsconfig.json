@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "allowJs": true
+  },
+  "vibe": {
+    "experimental": [
+      "builtins"
+    ]
+  }
+}
