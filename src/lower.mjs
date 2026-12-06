@@ -1,0 +1,203 @@
+import ts from "typescript"
+const json = JSON.stringify
+
+// Token boundaries keep comments, templates and punctuation in expressions opaque.
+function tokens(source) {
+  const s = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source)
+  const result = []
+  const templates = []
+  let depth = 0
+  for (let k; (k = s.scan()) !== ts.SyntaxKind.EndOfFileToken;) {
+    if (k === ts.SyntaxKind.CloseBraceToken && templates.at(-1) === depth) {
+      k = s.reScanTemplateToken(false)
+      if (k === ts.SyntaxKind.TemplateTail) templates.pop()
+    } else if (k === ts.SyntaxKind.TemplateHead) templates.push(depth)
+    const word = s.getTokenText()
+    if (["}",")","]"].includes(word)) depth--
+    result.push({word, depth, at:s.getTokenPos(), end:s.getTextPos(), value:s.getTokenValue()})
+    if (["{","(","["].includes(word)) depth++
+  }
+  return result
+}
+
+function fields(body, error) {
+  return body.split(/[;\n]/).filter(s => s.trim()).map(part => {
+    const [name, type=""] = part.split(":").map(x => x.trim())
+    const bounds = /^int\s+where\s+(-?\d+)\.\.(-?\d+)$/.exec(type)
+    if (bounds) {
+      const min = Number(bounds[1]), max = Number(bounds[2])
+      if (min > max || ![min,max].every(Number.isSafeInteger)) error("RV1005","Invalid range for "+name)
+      return {name,min,max}
+    }
+    if (type === "boolean") return {name,values:[false,true]}
+    if (/^"[^"]*"(\s*\|\s*"[^"]*")*$/.test(type)) return {name,values:type.split("|").map(v=>JSON.parse(v))}
+    return {name}
+  })
+}
+
+function findAmbient(expr) {
+  const bad = /^(Date|performance|crypto|process|globalThis|window|document|fetch|require|import|eval|Function|Random|Clock|console|setTimeout|setInterval|constructor|Intl|Deno|Bun|navigator|location|random|randomUUID|now|currentTimeMillis)$/
+  return tokens(expr).find(t => bad.test(t.word) || bad.test(t.word.startsWith('"') || t.word.startsWith("'") ? t.value : ""))
+}
+
+export function lower({source, fileName}) {
+  const lines = source.split("\n")
+  const code = [...lines], diagnostics = [], segments = []
+  const facts = new Map()
+  const byLine = lines.map(()=>[])
+  let offset=0, index=0
+  for (const t of tokens(source)) {
+    while (offset + lines[index].length < t.at) offset += lines[index++].length+1
+    byLine[index].push({...t,at:t.at-offset,end:t.end-offset})
+  }
+  let engine, table, imported=false, last, fact, body=[]
+  const helpers = new Map()
+  // Follow local helper calls and aliases even when the function occurs after its rule.
+  const module = ts.createSourceFile(fileName+".ts",source,ts.ScriptTarget.Latest,true)
+  function collect(n) {
+    if ((ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n)) && n.name && ts.isIdentifier(n.name))
+      helpers.set(n.name.text,n.getText(module))
+    ts.forEachChild(n,collect)
+  }
+  collect(module)
+  function unsafe(expr, seen=new Set()) {
+    if (findAmbient(expr)) return true
+    for (const {word} of tokens(expr)) if (helpers.has(word) && !seen.has(word)) {
+      seen.add(word)
+      if (unsafe(helpers.get(word),seen)) return true
+    }
+    return false
+  }
+  for (const [i,raw] of lines.entries()) {
+    const line=i+1, list=byLine[i]
+    if (!list.length) continue
+    const first=list[0], end=list.at(-1).end
+    const text=raw.slice(first.at,end).trim().replace(/;$/,"").trim()
+    const error=(code,message)=>diagnostics.push({code,line,message})
+    function emit(value,...copies) {
+      code[i]=raw.slice(0,first.at)+value+raw.slice(end)
+      let from=0,to=0
+      for (const piece of copies) {
+        const a=raw.indexOf(piece,from), b=code[i].indexOf(piece,to)
+        if (a<0 || b<0 || !piece) continue
+        segments.push({source:{line,column:a+1,length:piece.length},lowered:{line,column:b+1,length:piece.length}})
+        from=a+piece.length
+        to=b+piece.length
+      }
+    }
+    if (fact) {
+      if (text==="}") {
+        facts.set(fact,fields(body.join("\n"),error))
+        fact=undefined
+      } else body.push(text)
+      continue
+    }
+    let m
+    if (!engine) {
+      if (first.depth!==0) continue
+      if ((m=/^(?:export\s+)?(fact|outcome)\s+(\w+)\s*(\{.*)$/.exec(text))) {
+        const [,kind,name,rest]=m
+        emit("export "+(kind==="fact"?"schema":"data")+" "+name+" "+rest,name,rest)
+        if (kind==="fact") {
+          if (rest.endsWith("}")) facts.set(name,fields(rest.slice(1,-1),error))
+          else { fact=name; body=[rest.slice(1)] }
+        }
+      } else if ((m=/^(?:export\s+)?ruleset\s+(\w+)\s*\(\s*(\w+)\s*:\s*(\w+)\s*\)\s*->\s*(\w+)\s*\{(.*)$/.exec(text))) {
+        const [,name,arg,type,out,tail]=m
+        engine={name,arg,type,out,fields:facts.get(type)??[],names:new Set(),guards:new Set()}
+        last=name
+        const prefix=imported?"":'import { define as __rvDefine } from "rulevibe/runtime"; '
+        imported=true
+        emit(prefix+"export const "+name+" = __rvDefine<"+type+", "+out+", "+json(tail.trim().replace(/^mode\s+|;$/g,"")||"firstMatch")+">("+json(name)+", "+type+", "+json(engine.fields)+",",name,type,out)
+        engine.header=i
+        if (tail.trim()) mode(tail.trim().replace(/;$/,""),true)
+      } else if ((m=/^scenario\s+("(?:[^"\\]|\\.)*")\s*\{\s*given\s+(.+)\s+expect\s+(.+)\s*\}$/.exec(text))) {
+        const [,title,given,expect]=m
+        if (!last) error("RV1005","A scenario follows its ruleset")
+        emit("export const __scenario"+line+" = { name: "+title+", engine: "+last+", given: "+given+", expected: "+expect.trim()+" } satisfies { name:string; engine:typeof "+last+"; given:Parameters<typeof "+last+".decide>[0]; expected:ReturnType<typeof "+last+".decide>['outcome'] };",title,given,expect.trim())
+      } else if ((m=/^property\s+("(?:[^"\\]|\\.)*")\s*\{\s*forall\s*\((\w+)\s*:\s*(\w+)\)\s+assert\s+(.+)\s*\}$/.exec(text))) {
+        const [,title,arg,type,assertion]=m
+        emit("export const __property"+line+" = { name: "+title+", run: (seed:number, executions:number, replay?:string) => Experimental.Fuzz.run("+type+", ("+arg+": "+type+"): boolean => ("+assertion.trim()+"), {seed, executions, replay}) };",title,arg,type,assertion.trim())
+      } else if (/^(?:export\s+)?(?:scenario|property|ruleset|table)\s+["'\w]/.test(text)) error("RV1005","Invalid declaration")
+      continue
+    }
+    function mode(value,inline=false) {
+      const match=/^mode\s+(firstMatch|allMatches|highestPriority)$/.exec(value)
+      if (!match || engine.mode) return error("RV1005","Expected one mode before any rules")
+      engine.mode=match[1]
+      const suffix=json(engine.mode)+", ["
+      if (inline) code[i]=code[i].replace(/,\s*(?=\/\/|$)/,", "+suffix)
+      else {
+        code[engine.header]=code[engine.header].replace(', "firstMatch">(',", "+json(engine.mode)+">(")
+        emit(suffix)
+      }
+    }
+    if (text.startsWith("mode ")) { mode(text); continue }
+    if (!engine.mode) { error("RV1005","Declare mode before rules"); continue }
+    if (text==="}") {
+      if (table) {
+        if (table.remaining.length) error("RV1001","Uncovered "+table.name+" row "+json(table.remaining[0]))
+        table=undefined
+        emit("")
+      } else {
+        if (!engine.fallback && engine.mode!=="allMatches" && !engine.total) error("RV1001",engine.name+" needs a fallback")
+        engine=undefined
+        emit("]);")
+      }
+      continue
+    }
+    if ((m=/^table\s+(\w+)\s+on\s*\(([^)]+)\)\s*\{$/.exec(text)) && !table) {
+      const columns=m[2].split(",").map(x=>x.trim())
+      let remaining=[[]]
+      for (const c of columns) {
+        const values=engine.fields.find(f=>f.name===c)?.values
+        if (!values || remaining.length*values.length>4096) {error("RV1005","Expected finite table column within 4096 combinations: "+c); break}
+        remaining=remaining.flatMap(a=>values.map(v=>[...a,v]))
+      }
+      table={columns,remaining,name:m[1],seen:new Set()}
+      emit("")
+      continue
+    }
+    const fallback=text.startsWith("fallback ")
+    const arrow=list.find(t=>t.depth===first.depth && t.word==="=>")
+    const reason=list.findLast(t=>t.depth===first.depth && t.word==="reason")
+    if (!arrow || !reason || reason.at<arrow.end) {error("RV1005","Expected => expression reason \"text\"");continue}
+    const head=raw.slice(first.at,arrow.at).trim(), expr=raw.slice(arrow.end,reason.at).trim()
+    const why=raw.slice(reason.end,end).trim().replace(/;$/,"")
+    let label
+    try { label=JSON.parse(why); if(typeof label!=="string") throw Error() }
+    catch { error("RV1005","Expected quoted reason");continue }
+    let name="Fallback", priority=0, guard="otherwise", shown
+    if (engine.fallback || (engine.total && engine.mode==="firstMatch" && !fallback)) error("RV1003","Unreachable after terminal rule")
+    if (table) {
+      m=/^\((.+)\)\s*(?:priority\s+(-?\d+))?$/.exec(head)
+      if (!m) {error("RV1005","Expected (values) priority N");continue}
+      const cells=m[1].split(",").map(v=>v.trim())
+      const key=cells.join(",")
+      if (table.seen.has(key)) error("RV1002","Duplicate table row")
+      table.seen.add(key)
+      const before=table.remaining.length
+      table.remaining=table.remaining.filter(row=>!row.every((v,j)=>cells[j]==="_" || cells[j]===json(v)))
+      if (cells.length!==table.columns.length || before===table.remaining.length) error("RV1003","Shadowed or invalid table row")
+      name=table.name+" · "+cells.join(" / ").replaceAll('"',"")
+      priority=Number(m[2]??0)
+      guard=cells.map((v,j)=>v==="_"?"true":engine.arg+"."+table.columns[j]+" === "+v).join(" && ")
+      shown=head
+    } else if (fallback && head==="fallback") engine.fallback=true
+    else {
+      m=/^rule\s+(\w+)\s+priority\s+(-?\d+)\s+when\s+(.+)$/.exec(head)
+      if (!m) {error("RV1005","Expected rule Name priority N when condition");continue}
+      name=m[1]; priority=Number(m[2]); guard=m[3]
+      if (guard==="true") engine.total=true
+    }
+    const key=priority+":"+json(tokens(guard).map(t=>t.word))
+    if (engine.names.has(name) || engine.guards.has(key)) error("RV1002","Duplicate name or identical guard at priority "+priority)
+    engine.names.add(name); engine.guards.add(key)
+    if (unsafe(guard) || unsafe(expr)) error("RV1004","Ambient state in "+name)
+    const meta={name,priority,reason:label,line,guard:shown??guard,table:table?.name}
+    const when=fallback?"":"when: ("+engine.arg+"): boolean => ("+guard+"), "
+    emit("{ "+when+"then: ("+engine.arg+"): "+engine.out+" => ("+expr+"), ..."+json(meta)+" },",...(fallback||table?[]:[guard]),expr,why)
+  }
+  if (engine || fact) diagnostics.push({line:lines.length,code:"RV1005",message:"Unclosed declaration"})
+  return {code:code.join("\n"),diagnostics,segments}
+}
