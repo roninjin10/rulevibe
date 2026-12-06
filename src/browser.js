@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 
 const $ = id => document.getElementById(id)
-const pretty = key => key.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,c=>c.toUpperCase())
+const pretty = key => ({sso:"SSO",mfa:"MFA",hp:"HP",enemyHp:"Enemy HP",revenueM:"Revenue ($M)"})[key] ?? key.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,c=>c.toUpperCase())
 function el(tag,text,cls) {
   const node=document.createElement(tag)
   if (text!=null) node.textContent=text
@@ -85,8 +85,10 @@ export function mount(mod,file) {
         const block=el("div",null,"item")
         block.append(el("strong",_tag))
         for (const [k,v] of Object.entries(data)) {
-          const field=el("span",pretty(k)+" ")
-          field.append(el("b",typeof v==="object"?JSON.stringify(v):String(v)))
+          const field=el("span",(k==="monthlyCents"?"Monthly price":pretty(k))+" ")
+          const formatted=k==="monthlyCents" ? "$"+(v/100).toLocaleString("en-US",{minimumFractionDigits:2}) :
+            k==="discount"?v+"%":typeof v==="number"?v.toLocaleString("en-US"):typeof v==="object"?JSON.stringify(v):String(v)
+          field.append(el("b",formatted))
           block.append(field)
         }
         $("result").append(block)
