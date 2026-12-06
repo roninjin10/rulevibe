@@ -1,4 +1,7 @@
-export interface LowerInput { readonly fileName: string; readonly source: string }
+export interface LowerInput {
+  readonly fileName: string
+  readonly source: string
+}
 export interface LowerDiagnostic {
   readonly line: number
   readonly column?: number
@@ -8,7 +11,10 @@ export interface LowerDiagnostic {
   readonly message: string
 }
 type Span = { readonly line: number; readonly column: number; readonly length: number }
-export interface Segment { readonly lowered: Span; readonly source: Span }
+export interface Segment {
+  readonly lowered: Span
+  readonly source: Span
+}
 export interface LowerOutput {
   readonly code: string
   readonly diagnostics: ReadonlyArray<LowerDiagnostic>

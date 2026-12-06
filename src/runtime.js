@@ -27,14 +27,20 @@ export function define(name, schema, fields, mode, rules) {
       if (!hits.length) hits.push(fallback)
     }
     // Stable ordering makes source order the tie-break for overlapping predicates.
-    if (mode === "highestPriority") hits.sort((a,b) => b.priority - a.priority)
-    const winners = mode === "allMatches" ? hits : hits.slice(0,1)
-    for (const step of steps) step.won = winners.some(r => r.name === step.name)
-    const values = winners.map(r => r.then(facts))
+    if (mode === "highestPriority") hits.sort((a, b) => b.priority - a.priority)
+    const winners = mode === "allMatches" ? hits : hits.slice(0, 1)
+    for (const step of steps) step.won = winners.some((r) => r.name === step.name)
+    const values = winners.map((r) => r.then(facts))
     return {
       outcome: mode === "allMatches" ? values : values[0],
-      trace: { name, mode, facts, steps, priority: winners[0]?.priority ?? null,
-        ...(clock ? { timestamp: clock.currentTimeMillis() } : {}) }
+      trace: {
+        name,
+        mode,
+        facts,
+        steps,
+        priority: winners[0]?.priority ?? null,
+        ...(clock ? { timestamp: clock.currentTimeMillis() } : {}),
+      },
     }
   }
   return { name, fields, mode, decide, run: (input, clock) => Effect.sync(() => decide(input, clock)) }

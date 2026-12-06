@@ -6,78 +6,125 @@ import { Effect, Schema } from "effect"
 import { lower } from "../src/lower.mjs"
 import { define } from "../src/runtime.js"
 
-const fixture=name=>"test/fixtures/bad-"+name+".rule"
-const source=file=>readFileSync(file,"utf8")
-const compile=source=>lower({fileName:"test.rule",source})
+const fixture = (name) => "test/fixtures/bad-" + name + ".rule"
+const source = (file) => readFileSync(file, "utf8")
+const compile = (source) => lower({ fileName: "test.rule", source })
 function failure(...args) {
-  const r=spawnSync(process.execPath,["bin/rulevibe.mjs",...args],{encoding:"utf8"})
-  assert.equal(r.status,1,r.stdout+r.stderr)
-  return r.stdout+r.stderr
+  const r = spawnSync(process.execPath, ["bin/rulevibe.mjs", ...args], { encoding: "utf8" })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  return r.stdout + r.stderr
 }
-for (const [name,n] of Object.entries({fallback:1,duplicate:2,conflict:2,unreachable:3,ambient:4,coverage:1,shadow:3})) {
-  test(name+" reports RV100"+n,()=>{
-    const {diagnostics}=compile(source(fixture(name)))
-    assert.ok(diagnostics.some(d=>d.code==="RV100"+n && d.line>3))
-    if (name==="ambient") assert.deepEqual(diagnostics.map(d=>d.line),[5,6])
+for (const [name, n] of Object.entries({
+  fallback: 1,
+  duplicate: 2,
+  conflict: 2,
+  unreachable: 3,
+  ambient: 4,
+  coverage: 1,
+  shadow: 3,
+})) {
+  test(name + " reports RV100" + n, () => {
+    const { diagnostics } = compile(source(fixture(name)))
+    assert.ok(diagnostics.some((d) => d.code === "RV100" + n && d.line > 3))
+    if (name === "ambient")
+      assert.deepEqual(
+        diagnostics.map((d) => d.line),
+        [5, 6],
+      )
   })
 }
-test("source coordinates survive both compilers",()=>{
-  const out=failure("check",fixture("type"),fixture("match"))
-  assert.match(out,/bad-type.rule:5:33: error TS2339/)
-  assert.match(out,/bad-match.rule:8:\d+: error EK4701/)
+test("source coordinates survive both compilers", () => {
+  const out = failure("check", fixture("type"), fixture("match"))
+  assert.match(out, /bad-type.rule:5:33: error TS2339/)
+  assert.match(out, /bad-match.rule:8:\d+: error EK4701/)
 })
-test("segments copy exact text, even on CRLF",()=>{
-  const input=source("examples/saas-pricing.rule").replaceAll("\n","\r\n")
-  const a=compile(input)
-  assert.deepEqual(a,compile(input))
-  assert.equal(input.split("\n").length,a.code.split("\n").length)
-  const slice=(str,p)=>str.split("\n")[p.line-1].slice(p.column-1,p.column-1+p.length)
-  assert.ok(a.segments.length>20)
-  for (const s of a.segments) assert.equal(slice(input,s.source),slice(a.code,s.lowered))
+test("segments copy exact text, even on CRLF", () => {
+  const input = source("examples/saas-pricing.rule").replaceAll("\n", "\r\n")
+  const a = compile(input)
+  assert.deepEqual(a, compile(input))
+  assert.equal(input.split("\n").length, a.code.split("\n").length)
+  const slice = (str, p) => str.split("\n")[p.line - 1].slice(p.column - 1, p.column - 1 + p.length)
+  assert.ok(a.segments.length > 20)
+  for (const s of a.segments) assert.equal(slice(input, s.source), slice(a.code, s.lowered))
 })
-test("Vibe names, literals and comments are contextual",()=>{
-  const v='const rule = (fact: number) => fact\n/*\nfact Fake { n: int }\n*/\nconst table = `hello\noutcome Fake { No }\n`\nexport effect function scenario() { return rule(1) }'
-  assert.equal(compile(v).code,v)
+test("Vibe names, literals and comments are contextual", () => {
+  const v =
+    "const rule = (fact: number) => fact\n/*\nfact Fake { n: int }\n*/\nconst table = `hello\noutcome Fake { No }\n`\nexport effect function scenario() { return rule(1) }"
+  assert.equal(compile(v).code, v)
 })
-test("ambient access through local helpers is rejected",()=>{
-  const s="function wobble() { return Math.random() > 0 }\n"+source(fixture("type")).replace("x.flga","wobble()")
-  assert.equal(compile(s).diagnostics[0].code,"RV1004")
+test("ambient access through local helpers is rejected", () => {
+  const s =
+    "function wobble() { return Math.random() > 0 }\n" +
+    source(fixture("type")).replace("x.flga", "wobble()")
+  assert.equal(compile(s).diagnostics[0].code, "RV1004")
 })
-test("firstMatch skips later guards, records explicit time and rejects invalid input",()=>{
-  const row={name:"First",when:x=>x.ok,then:()=>1,priority:2,reason:"ok",guard:"ok",line:1}
-  const e=define("Demo",Schema.Struct({ok:Schema.Boolean}),[],"firstMatch",[row,
-    {...row,name:"Second",when:()=>assert.fail("evaluated after winner")}])
-  const a=Effect.runSync(e.run({ok:true},{currentTimeMillis:()=>1234}))
-  assert.equal(a.trace.timestamp,1234)
-  assert.equal(a.trace.steps[1].matched,null)
-  assert.equal(a.outcome,1)
-  assert.deepEqual(e.decide({ok:true}),Effect.runSync(e.run({ok:true})))
-  assert.throws(()=>Effect.runSync(e.run({ok:1})))
+test("firstMatch skips later guards, records explicit time and rejects invalid input", () => {
+  const row = {
+    name: "First",
+    when: (x) => x.ok,
+    then: () => 1,
+    priority: 2,
+    reason: "ok",
+    guard: "ok",
+    line: 1,
+  }
+  const e = define("Demo", Schema.Struct({ ok: Schema.Boolean }), [], "firstMatch", [
+    row,
+    { ...row, name: "Second", when: () => assert.fail("evaluated after winner") },
+  ])
+  const a = Effect.runSync(e.run({ ok: true }, { currentTimeMillis: () => 1234 }))
+  assert.equal(a.trace.timestamp, 1234)
+  assert.equal(a.trace.steps[1].matched, null)
+  assert.equal(a.outcome, 1)
+  assert.deepEqual(e.decide({ ok: true }), Effect.runSync(e.run({ ok: true })))
+  assert.throws(() => Effect.runSync(e.run({ ok: 1 })))
 })
-test("the pricing loophole shrinks and replays against the same schema",()=>{
-  const report=failure("fuzz",fixture("stacking"))
-  assert.match(report,/ReturnedFalse.*"seats":501,.*shrinks [1-9]/)
-  const token=report.match(/--replay=fuzz1:\S+/)[0]
-  const again=failure("fuzz",fixture("stacking"),token)
-  assert.match(again,/Falsified.*Replay/)
-  assert.match(again,/"seats":501,/)
+test("the pricing loophole shrinks and replays against the same schema", () => {
+  const report = failure("fuzz", fixture("stacking"))
+  assert.match(report, /ReturnedFalse.*"seats":501,.*shrinks [1-9]/)
+  const token = report.match(/--replay=fuzz1:\S+/)[0]
+  const again = failure("fuzz", fixture("stacking"), token)
+  assert.match(again, /Falsified.*Replay/)
+  assert.match(again, /"seats":501,/)
 })
 
-test("wildcard rows only claim combinations left by earlier rows",()=>{
-  const r={then:()=>1,when:()=>true,table:"A",name:"Exact",priority:1}
-  const e=define("Demo",Schema.Boolean,[],"highestPriority",[r,{...r,name:"Rest",priority:9,then:()=>2}])
-  assert.equal(e.decide(true).outcome,1)
+test("wildcard rows only claim combinations left by earlier rows", () => {
+  const r = { then: () => 1, when: () => true, table: "A", name: "Exact", priority: 1 }
+  const e = define("Demo", Schema.Boolean, [], "highestPriority", [
+    r,
+    { ...r, name: "Rest", priority: 9, then: () => 2 },
+  ])
+  assert.equal(e.decide(true).outcome, 1)
 })
-test("aliases, mutable captures and computed random access are rejected",()=>{
-  for (const [prefix,guard] of [['const m = Math','m.random() > 0'],['let flag = false','flag'],['import { flip } from "./external.js"','flip()'],['','Math["ran"+"dom"]() > 0']]) {
-    const a=compile(prefix+"\n"+source(fixture("type")).replace("x.flga",guard))
-    assert.equal(a.diagnostics[0]?.code,"RV1004",guard)
+test("aliases, mutable captures and computed random access are rejected", () => {
+  for (const [prefix, guard] of [
+    ["const m = Math", "m.random() > 0"],
+    ["let flag = false", "flag"],
+    ['import { flip } from "./external.js"', "flip()"],
+    ["", 'Math["ran"+"dom"]() > 0'],
+  ]) {
+    const a = compile(prefix + "\n" + source(fixture("type")).replace("x.flga", guard))
+    assert.equal(a.diagnostics[0]?.code, "RV1004", guard)
   }
 })
-test("multiple clauses preserve their own source lines",()=>{
-  const a=compile(source(fixture("type")).replace("x.flga","x.flag")+
-    '\nscenario "Simple" {\n given {flag:true}\n expect ResultCode.Yes()\n}\nproperty "Truth" {\n forall (x: Input)\n assert x.flag || !x.flag\n}')
-  assert.deepEqual(a.diagnostics,[])
-  assert.match(a.code,/given: \{flag:true\},\n expected: ResultCode.Yes/)
-  assert.match(a.code,/Experimental.Fuzz.run\(Input,.*\n assert|Experimental.Fuzz.run\(Input,.*\n x.flag/)
+test("multiple clauses preserve their own source lines", () => {
+  const a = compile(
+    source(fixture("type")).replace("x.flga", "x.flag") +
+      '\nscenario "Simple" {\n given {flag:true}\n expect ResultCode.Yes()\n}\nproperty "Truth" {\n forall (x: Input)\n assert x.flag || !x.flag\n}',
+  )
+  assert.deepEqual(a.diagnostics, [])
+  assert.match(a.code, /given: \{flag:true\},\n expected: ResultCode.Yes/)
+  assert.match(
+    a.code,
+    /Experimental.Fuzz.run\(Input,.*\n assert|Experimental.Fuzz.run\(Input,.*\n x.flag/,
+  )
+})
+
+test("passthrough lines and short literals map to the original tokens", () => {
+  const s = "const fact = true\n" + source(fixture("type")).replace("x.flga", "true")
+  const lowered = compile(s)
+  assert.ok(lowered.segments.some((t) => t.source.line === 1 && t.source.length === 17))
+  const guard = lowered.segments.find((t) => t.source.line === 6 && t.source.length === 4)
+  assert.equal(guard.source.column, s.split("\n")[5].indexOf("true") + 1)
+  assert.equal(guard.lowered.column, lowered.code.split("\n")[5].indexOf("true") + 1)
 })
