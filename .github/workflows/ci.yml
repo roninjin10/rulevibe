@@ -1,0 +1,31 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm run verify
+      - run: npm test
+      - run: npm run fuzz
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run explore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rule-explorers
+          path: |
+            dist/examples/*.html
+            docs/evidence/*.png
