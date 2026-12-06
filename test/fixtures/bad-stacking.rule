@@ -1,0 +1,8 @@
+fact Cart { seats: int where 1..100000; annual: boolean; nonprofit: boolean; startup: boolean }
+outcome Bill { Quote { discount: number } }
+ruleset Checkout(x: Cart) -> Bill {
+  mode firstMatch
+  rule Stacking priority 1 when x.seats > 500 && x.annual => Bill.Quote({discount: 35 + (x.nonprofit ? 25 : 0) + (x.startup ? 20 : 0)}) reason "BUG: volume and term stack with both credits."
+  fallback => Bill.Quote({discount: 0}) reason "Standard rate."
+}
+property "No stacking above 60%" { forall (x: Cart) assert Checkout.decide(x).outcome.discount <= 60 }

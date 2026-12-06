@@ -1,0 +1,40 @@
+// Fictional cyber book. Complete control matrix plus priority overrides.
+fact Application {
+  sector: "retail" | "health" | "finance"
+  mfa: boolean
+  claims: int where 0..10
+  revenueM: int where 1..250
+  backups: boolean
+}
+outcome Risk {
+  Approved { premium: number; tier: string }
+  Referred { queue: string }
+  Declined { code: string }
+}
+function standard(x: Application) {
+  return Risk.Approved({premium: 1200 + x.revenueM * 80 + x.claims * 450, tier: x.claims === 0 ? "A" : "B"})
+}
+ruleset Underwriting(x: Application) -> Risk {
+  mode highestPriority
+  rule LossHistory priority 100 when x.claims >= 4 => Risk.Declined({code:"LOSS"}) reason "Four or more prior incidents exceed appetite."
+  rule Recovery priority 95 when !x.backups && !x.mfa => Risk.Declined({code:"CONTROL"}) reason "No second factor or recovery copy."
+  rule Sensitive priority 90 when x.sector !== "retail" && !x.mfa => Risk.Declined({code:"MFA"}) reason "Regulated data requires MFA."
+  rule LargeAccount priority 70 when x.revenueM > 100 || !x.backups => Risk.Referred({queue:"senior"}) reason "Review recovery controls and large exposures."
+  table Controls on (sector, mfa) {
+    ("retail", true) priority 20 => standard(x) reason "Retail controls qualify for straight-through rating."
+    ("retail", false) priority 20 => Risk.Referred({queue:"controls"}) reason "Request a second-factor rollout plan."
+    ("health", true) priority 20 => Risk.Referred({queue:"clinical"}) reason "Review clinical data retention."
+    ("health", false) priority 20 => Risk.Declined({code:"MFA"}) reason "Health records require strong authentication."
+    ("finance", true) priority 20 => standard(x) reason "Verified financial access controls."
+    ("finance", false) priority 20 => Risk.Declined({code:"MFA"}) reason "Financial records require strong authentication."
+  }
+  fallback => Risk.Referred({queue:"manual"}) reason "Route unclassified exposures to a human."
+}
+scenario "Financial services" { given {sector:"finance",mfa:true,claims:1,revenueM:25,backups:true} expect Risk.Approved({premium:3650,tier:"B"}) }
+scenario "Clinical review" { given {sector:"health",mfa:true,claims:0,revenueM:10,backups:true} expect Risk.Referred({queue:"clinical"}) }
+scenario "Missing control" { given {sector:"finance",mfa:false,claims:0,revenueM:12,backups:true} expect Risk.Declined({code:"MFA"}) }
+scenario "Loss override" { given {sector:"retail",mfa:true,claims:5,revenueM:12,backups:true} expect Risk.Declined({code:"LOSS"}) }
+function banned(x: Application) {
+  return x.claims >= 4 || (!x.mfa && (!x.backups || x.sector !== "retail"))
+}
+property "Prohibited risks are declined" { forall (x: Application) assert !banned(x) || Underwriting.decide(x).outcome._tag === "Declined" }

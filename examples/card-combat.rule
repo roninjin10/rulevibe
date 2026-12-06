@@ -1,0 +1,44 @@
+// Each matched event is posted once, in phase order.
+fact Turn {
+  attack: int where 0..40
+  shield: int where 0..30
+  pierce: int where 0..15
+  poison: int where 0..8
+  counter: boolean
+  hp: int where 1..60
+  enemyHp: int where 1..60
+}
+outcome Event {
+  Pierce { bypass: number }
+  Shield { blocked: number }
+  Strike { damage: number }
+  Poison { damage: number }
+  Counter { reflected: number }
+  End { hp: number; enemyHp: number; overkill: number }
+}
+function bypass(x: Turn) { return Math.min(x.attack, x.pierce) }
+function blocked(x: Turn) { return Math.min(x.attack - bypass(x), x.shield) }
+function hit(x: Turn) { return x.attack - blocked(x) }
+function remaining(x: Turn) { return x.hp - hit(x) - x.poison }
+function reflect(x: Turn) { return x.counter && remaining(x) > 0 ? Math.floor(blocked(x) / 2) : 0 }
+
+ruleset Combat(x: Turn) -> Event {
+  mode allMatches
+  rule Pierce priority 50 when bypass(x) > 0 => Event.Pierce({bypass:bypass(x)}) reason "Piercing points bypass the shield."
+  rule Shield priority 40 when blocked(x) > 0 => Event.Shield({blocked:blocked(x)}) reason "Absorb the remaining attack up to shield strength."
+  rule Strike priority 30 when hit(x) > 0 => Event.Strike({damage:hit(x)}) reason "Post unblocked damage to the defender."
+  rule Poison priority 20 when x.poison > 0 => Event.Poison({damage:x.poison}) reason "Poison ticks after impact and ignores shields."
+  rule Counter priority 10 when reflect(x) > 0 => Event.Counter({reflected:reflect(x)}) reason "A surviving defender returns half the blocked points."
+  rule Resolve priority 0 when true => Event.End({hp:Math.max(0,remaining(x)),enemyHp:Math.max(0,x.enemyHp-reflect(x)),overkill:Math.max(0,-remaining(x))}) reason "Close the turn and record excess damage."
+}
+scenario "Riposte" { given {attack:18,shield:10,pierce:4,poison:3,counter:true,hp:24,enemyHp:20} expect [Event.Pierce({bypass:4}),Event.Shield({blocked:10}),Event.Strike({damage:8}),Event.Poison({damage:3}),Event.Counter({reflected:5}),Event.End({hp:13,enemyHp:15,overkill:0})] }
+scenario "Lethal poison" { given {attack:5,shield:6,pierce:0,poison:4,counter:true,hp:3,enemyHp:10} expect [Event.Shield({blocked:5}),Event.Poison({damage:4}),Event.End({hp:0,enemyHp:10,overkill:1})] }
+scenario "Quiet turn" { given {attack:0,shield:0,pierce:0,poison:0,counter:false,hp:3,enemyHp:1} expect [Event.End({hp:3,enemyHp:1,overkill:0})] }
+function balanced(x: Turn, events: Event[]) {
+  const end = events.at(-1)
+  const absorbed = events.reduce((n,e) => n + (e._tag === "Shield" ? e.blocked : 0), 0)
+  const damage = events.reduce((n,e) => n + ("damage" in e ? e.damage : 0), 0)
+  return end?._tag === "End" && x.attack + x.poison === absorbed + damage && damage === x.hp - end.hp + end.overkill
+}
+property "Account for every point" { forall (x: Turn) assert balanced(x, Combat.decide(x).outcome) }
+property "Health never goes negative" { forall (x: Turn) assert Combat.decide(x).outcome.every(e => e._tag !== "End" || (e.hp >= 0 && e.enemyHp >= 0)) }

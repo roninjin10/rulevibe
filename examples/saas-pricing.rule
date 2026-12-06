@@ -1,0 +1,55 @@
+// All amounts in cents per month. Only seats above a breakpoint get its rate.
+fact Account {
+  plan: "pro" | "enterprise"
+  seats: int where 1..100000
+  term: "monthly" | "annual" | "biennial"
+  nonprofit: boolean
+  startup: boolean
+}
+outcome Offer {
+  Quote { monthlyCents: number; discount: number; sso: boolean; seatCap: number }
+  Upgrade { seatCap: number }
+}
+
+function credit(x: Account) {
+  const term = x.term === "biennial" ? 25 : x.term === "annual" ? 15 : 0
+  return term + (x.nonprofit ? 25 : 0) + (x.startup ? 20 : 0)
+}
+function rate(x: Account, volume: number) {
+  return Math.min(60, credit(x) + volume)
+}
+function quote(x: Account) {
+  const base = x.plan === "enterprise" ? 3000 : 1500
+  const first = Math.min(x.seats, 100) * (100 - rate(x, 0))
+  const middle = Math.max(0, Math.min(x.seats, 500) - 100) * (100 - rate(x, 10))
+  const top = Math.max(0, x.seats - 500) * (100 - rate(x, 20))
+  const discount = rate(x, x.seats > 500 ? 20 : x.seats > 100 ? 10 : 0)
+  return Offer.Quote({ monthlyCents: (first + middle + top) * base / 100, discount, sso: x.plan === "enterprise", seatCap: x.plan === "enterprise" ? 100000 : 500 })
+}
+
+ruleset Pricing(x: Account) -> Offer {
+  mode highestPriority
+  rule SeatLimit priority 100 when x.plan === "pro" && x.seats > 500 => Offer.Upgrade({ seatCap: 500 }) reason "Pro stops at 500 seats. Upgrade for SSO and more seats."
+  rule CreditCap priority 90 when credit(x) >= 60 => quote(x) reason "Combined credits reach the 60% ceiling."
+  rule Fleet priority 80 when x.seats > 500 => quote(x) reason "20% volume credit on seats above 500."
+  rule Growth priority 70 when x.seats > 100 => quote(x) reason "10% volume credit on seats 101 through 500."
+  rule Commitment priority 60 when x.term !== "monthly" => quote(x) reason "Annual saves 15%, two years saves 25%."
+  fallback => quote(x) reason "Standard monthly pricing with eligible credits."
+}
+
+scenario "Enterprise expansion" { given {plan:"enterprise", seats:750, term:"annual", nonprofit:true, startup:false} expect Offer.Quote({monthlyCents:1080000,discount:60,sso:true,seatCap:100000}) }
+scenario "Pro ceiling" { given {plan:"pro", seats:501, term:"monthly", nonprofit:false, startup:false} expect Offer.Upgrade({seatCap:500}) }
+scenario "Stacked credits" { given {plan:"pro", seats:50, term:"biennial", nonprofit:true, startup:true} expect Offer.Quote({monthlyCents:30000,discount:60,sso:false,seatCap:500}) }
+scenario "First volume seat" { given {plan:"pro", seats:101, term:"monthly", nonprofit:false, startup:false} expect Offer.Quote({monthlyCents:151350,discount:10,sso:false,seatCap:500}) }
+
+function capped(o: Offer) {
+  return match (o) { when { _tag: "Quote", let discount }: discount <= 60; when { _tag: "Upgrade" }: true; }
+}
+function monotone(x: Account) {
+  if (x.seats === 100000) return true
+  const a = Pricing.decide(x).outcome
+  const b = Pricing.decide({ ...x, seats: x.seats + 1 }).outcome
+  return a._tag === "Upgrade" || b._tag === "Upgrade" || b.monthlyCents >= a.monthlyCents
+}
+property "Marginal discount at most 60%" { forall (x: Account) assert capped(Pricing.decide(x).outcome) }
+property "Adjacent quotes never decrease" { forall (x: Account) assert monotone(x) }
