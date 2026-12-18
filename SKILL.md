@@ -5,7 +5,7 @@ description: Author and verify deterministic .rule specs, decision tables, execu
 
 # RuleVibe
 
-Start with the closest example in `examples/`. Read `docs/language.md` for grammar and trust boundaries. Use a trusted Node 24 ESM project with the locked packages installed. From this checkout, use `node bin/rulevibe.mjs`. An installed package exposes `rulevibe`.
+Start with the closest example in `examples/`. Read `docs/language.md` for grammar and trust boundaries. Use a trusted Node 26.15.1 ESM project with the locked packages installed. From this checkout, use `node bin/rulevibe.mjs`. An installed package exposes `rulevibe`.
 
 1. Declare a bounded fact before its ruleset. Represent money as integer minor units. Put time, dice rolls and external lookups in explicit input facts.
 2. Enumerate outcomes with `outcome`. Consume them with exhaustive Vibe `match`. Use pure local functions for arithmetic.

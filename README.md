@@ -37,7 +37,7 @@ property "No over-allocation" {
 }
 ```
 
-With Node 24 and npm, run these commands from the project root.
+With Node 26.15.1 and npm, run these commands from the project root.
 
 ```sh
 npm ci
