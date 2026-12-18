@@ -104,7 +104,14 @@ async function capture(html) {
     await page.click("#replay")
     assert.equal(await result.innerText(), initial)
     assert.equal(await page.locator("#json").inputValue(), saved)
-    await page.setViewportSize({ width: 390, height: 844 })
+    for (const width of [320, 390, 750, 960]) {
+      await page.setViewportSize({ width, height: 844 })
+      assert.ok(await page.evaluate(() =>
+        [...document.querySelectorAll(".field label, .step, .state, .hero")].every(el =>
+          el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth
+        )))
+      assert.ok(await page.locator(".step small").first().isVisible())
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     assert.deepEqual(errors, [])
     console.log("Chromium verified", stem, "· offline, replay, mobile width, 0 console errors")
