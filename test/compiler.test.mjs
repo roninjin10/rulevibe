@@ -128,3 +128,13 @@ test("passthrough lines and short literals map to the original tokens", () => {
   assert.equal(guard.source.column, s.split("\n")[5].indexOf("true") + 1)
   assert.equal(guard.lowered.column, lowered.code.split("\n")[5].indexOf("true") + 1)
 })
+
+test("allMatches preserves rule order and uses fallback when no rule matches", () => {
+  const e = define("Demo", Schema.Number, [], "allMatches", [
+    { name: "Positive", priority: 1, when: (x) => x > 0, then: () => "positive" },
+    { name: "AtLeastTwo", priority: 9, when: (x) => x >= 2, then: () => "at least two" },
+    { name: "Fallback", priority: 0, then: () => "fallback" },
+  ])
+  assert.deepEqual(e.decide(2).outcome, ["positive", "at least two"])
+  assert.deepEqual(e.decide(0).outcome, ["fallback"])
+})
