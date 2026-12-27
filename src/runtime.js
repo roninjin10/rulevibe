@@ -15,8 +15,9 @@ export function define(name, schema, fields, mode, rules) {
         fallback = rule
         continue
       }
-      const evaluated = mode !== "firstMatch" || hits.length === 0
-      const matched = evaluated ? !matchedTables.has(rule.table) && when(facts) : null
+      const evaluated =
+        (mode !== "firstMatch" || hits.length === 0) && !matchedTables.has(rule.table)
+      const matched = evaluated ? when(facts) : null
       if (matched && rule.table) matchedTables.add(rule.table)
       const step = { ...meta, matched, won: false }
       steps.push(step)

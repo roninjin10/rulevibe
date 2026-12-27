@@ -127,6 +127,11 @@ export function lower({ source, fileName }) {
   // Their initializers can read a clock before any guard executes.
   // Follow local helper calls and aliases even when the function occurs after its rule.
   const module = ts.createSourceFile(fileName + ".ts", source, ts.ScriptTarget.Latest, true)
+  function collectMutable(name) {
+    if (ts.isIdentifier(name)) external.add(name.text)
+    else for (const element of name.elements)
+      if (ts.isBindingElement(element)) collectMutable(element.name)
+  }
   function collect(n) {
     if (ts.isImportDeclaration(n)) {
       const clause = n.importClause,
@@ -140,7 +145,7 @@ export function lower({ source, fileName }) {
       ts.isSourceFile(n.parent) &&
       !(n.declarationList.flags & ts.NodeFlags.Const)
     )
-      for (const d of n.declarationList.declarations) external.add(d.name.getText(module))
+      for (const d of n.declarationList.declarations) collectMutable(d.name)
     if (
       // A local in another function cannot replace a module-level helper.
       ((ts.isFunctionDeclaration(n) && ts.isSourceFile(n.parent)) ||

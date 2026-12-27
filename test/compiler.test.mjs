@@ -94,12 +94,17 @@ test("wildcard rows only claim combinations left by earlier rows", () => {
     r,
     { ...r, name: "Rest", priority: 9, then: () => 2 },
   ])
-  assert.equal(e.decide(true).outcome, 1)
+  const { outcome, trace } = e.decide(true)
+  assert.equal(outcome, 1)
+  assert.deepEqual(trace.steps.map((s) => s.matched), [true, null])
+  assert.equal(trace.steps.filter((s) => s.matched !== null).length, 1)
 })
 test("aliases, mutable captures and computed random access are rejected", () => {
   for (const [prefix, guard] of [
     ["const m = Math", "m.random() > 0"],
     ["let flag = false", "flag"],
+    ["let { enabled } = config", "enabled"],
+    ["let { options: [, { enabled: active }] } = config", "active"],
     ['import { flip } from "./external.js"', "flip()"],
     ["", 'Math["ran"+"dom"]() > 0'],
   ]) {

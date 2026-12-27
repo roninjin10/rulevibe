@@ -67,7 +67,7 @@ console.log(decision.outcome, decision.trace)
 | `highestPriority` | Check every guard. Larger integer wins. Source order breaks ties among distinct overlapping guards. | Single variant |
 | `allMatches` | Apply every matching rule in declaration order, independently against the same facts. | Ordered array, possibly empty |
 
-Only selected bodies execute. A fallback runs only if there are no hits. Its priority is zero. In array mode the summary priority belongs to the first selected event. Each event has its own priority in the trace.
+After a table row matches, later rows in that table have `matched: null` and do not count as evaluated. Only selected bodies execute. A fallback runs only if there are no hits. Its priority is zero. In array mode the summary priority belongs to the first selected event. Each event has its own priority in the trace.
 
 ## Tables
 
