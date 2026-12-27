@@ -172,3 +172,34 @@ test("direct definitions mark the selected row even when labels repeat", () => {
     assert.deepEqual(decision.trace.steps.map((step) => step.won), won)
   }
 })
+
+test("the scenario CLI distinguishes missed, winning and skipped table rows", () => {
+  const r = spawnSync(process.execPath, ["bin/rulevibe.mjs", "test", "examples/underwriting.rule"], {
+    encoding: "utf8",
+    timeout: 30000,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const clinical = r.stdout.split("· Clinical review ")[1]?.split(/\r?\nexamples\//)[0]
+  assert.ok(clinical, r.stdout)
+  assert.match(clinical, /"_tag":"Referred"/)
+  const rows = [...clinical.matchAll(/^\s*(\w+) Controls · (\w+) \/ (true|false)/gm)]
+  assert.deepEqual(rows.map((row) => row.slice(1)), [
+    ["MISS", "retail", "true"],
+    ["MISS", "retail", "false"],
+    ["WIN", "health", "true"],
+    ["SKIP", "health", "false"],
+    ["SKIP", "finance", "true"],
+    ["SKIP", "finance", "false"],
+  ])
+})
+
+test("lower emits diagnostics for each invalid module without printing partial code", () => {
+  const r = spawnSync(process.execPath, [
+    "bin/rulevibe.mjs", "lower", "examples/underwriting.rule", fixture("ambient"), fixture("duplicate"),
+  ], { encoding: "utf8" })
+  assert.equal(r.status, 1)
+  assert.equal(r.stdout, "")
+  assert.match(r.stderr, /bad-ambient\.rule:5 RV1004/)
+  assert.match(r.stderr, /bad-ambient\.rule:6 RV1004/)
+  assert.match(r.stderr, /bad-duplicate\.rule:\d+ RV1002/)
+})
