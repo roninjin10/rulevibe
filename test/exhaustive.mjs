@@ -13,7 +13,11 @@ for (const plan of ["enterprise", "pro"])
         let previous = 0
         for (let seats = 1; seats <= 100000; seats++) {
           const input = { plan, term, nonprofit, startup, seats }
-          const { outcome: o } = Pricing.decide(input)
+          const { outcome: o, trace } = Pricing.decide(input)
+          if (plan === "pro" && seats === 500) {
+            assert.ok(Object.isFrozen(trace.facts))
+            assert.equal(trace.facts.seats, 500)
+          }
           quotes++
           if (plan === "pro" && seats > 500) {
             assert.equal(o._tag, "Upgrade")
