@@ -138,3 +138,21 @@ test("allMatches preserves rule order and uses fallback when no rule matches", (
   assert.deepEqual(e.decide(2).outcome, ["positive", "at least two"])
   assert.deepEqual(e.decide(0).outcome, ["fallback"])
 })
+
+test("direct definitions mark the selected row even when labels repeat", () => {
+  const rules = [
+    { name: "Same", priority: 1, when: (x) => x >= 1, then: () => "first" },
+    { name: "Same", priority: 2, when: (x) => x >= 2, then: () => "second" },
+    { name: "Same", priority: 0, then: () => "fallback" },
+  ]
+  for (const [mode, input, outcome, won] of [
+    ["highestPriority", 2, "second", [false, true, false]],
+    ["firstMatch", 2, "first", [true, false, false]],
+    ["allMatches", 2, ["first", "second"], [true, true, false]],
+    ["allMatches", 0, ["fallback"], [false, false, true]],
+  ]) {
+    const decision = define("Demo", Schema.Number, [], mode, rules).decide(input)
+    assert.deepEqual(decision.outcome, outcome)
+    assert.deepEqual(decision.trace.steps.map((step) => step.won), won)
+  }
+})

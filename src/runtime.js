@@ -18,19 +18,22 @@ export function define(name, schema, fields, mode, rules) {
       const evaluated = mode !== "firstMatch" || hits.length === 0
       const matched = evaluated ? !matchedTables.has(rule.table) && when(facts) : null
       if (matched && rule.table) matchedTables.add(rule.table)
-      if (matched) hits.push(rule)
-      steps.push({ ...meta, matched, won: false })
+      const step = { ...meta, matched, won: false }
+      steps.push(step)
+      if (matched) hits.push({ rule, step })
     }
     if (fallback) {
       const { then, ...meta } = fallback
-      steps.push({ ...meta, matched: !hits.length, won: false })
-      if (!hits.length) hits.push(fallback)
+      const step = { ...meta, matched: !hits.length, won: false }
+      steps.push(step)
+      if (!hits.length) hits.push({ rule: fallback, step })
     }
     // Stable ordering makes source order the tie-break for overlapping predicates.
-    if (mode === "highestPriority") hits.sort((a, b) => b.priority - a.priority)
+    if (mode === "highestPriority") hits.sort((a, b) => b.rule.priority - a.rule.priority)
     const winners = mode === "allMatches" ? hits : hits.slice(0, 1)
-    for (const step of steps) step.won = winners.some((r) => r.name === step.name)
-    const values = winners.map((r) => r.then(facts))
+    // Direct callers can reuse a label. Mark the row that supplied each outcome.
+    for (const { step } of winners) step.won = true
+    const values = winners.map(({ rule }) => rule.then(facts))
     return {
       outcome: mode === "allMatches" ? values : values[0],
       trace: {
@@ -38,7 +41,7 @@ export function define(name, schema, fields, mode, rules) {
         mode,
         facts,
         steps,
-        priority: winners[0]?.priority ?? null,
+        priority: winners[0]?.rule.priority ?? null,
         ...(clock ? { timestamp: clock.currentTimeMillis() } : {}),
       },
     }
