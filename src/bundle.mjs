@@ -69,8 +69,10 @@ async function capture(html) {
     const initial = await result.innerText()
     const saved = await page.locator("#json").inputValue()
     assert.ok(saved && (await page.locator(".step").count()), "Expected a valid initial decision")
-    if (await page.locator("#matrix div").count())
-      assert.equal(await page.locator("#matrix .active").count(), 1)
+    // Early matches can skip a table, and several tables can match independently.
+    const rows = JSON.parse(saved).trace.steps.filter((s) => s.table)
+    assert.equal(await page.locator("#matrix div").count(), rows.length)
+    assert.equal(await page.locator("#matrix .active").count(), rows.filter((s) => s.matched).length)
     fs.mkdirSync("docs/evidence", { recursive: true })
     const stem = path.basename(html, ".html")
     await page.screenshot({ path: "docs/evidence/" + stem + ".png", fullPage: true })

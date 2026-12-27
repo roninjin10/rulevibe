@@ -1,48 +1,89 @@
 import ts from "typescript"
 const json = JSON.stringify
 
+const K = ts.SyntaxKind
+const operandKeywords = new Set([
+  K.ThisKeyword,
+  K.SuperKeyword,
+  K.TrueKeyword,
+  K.FalseKeyword,
+  K.NullKeyword,
+])
+
+// A slash divides after a complete operand and starts a regex anywhere else.
+function endsOperand(k, word, prev, operand, lineBreak) {
+  if (k >= K.Identifier) {
+    if (prev === K.DotToken || prev === K.QuestionDotToken) return true
+    // Rule guards and property assertions follow contextual keywords.
+    if (prev === K.NumericLiteral && word === "when") return false
+    if (prev === K.CloseParenToken && word === "assert") return false
+    return k < K.FirstReservedWord || k > K.LastReservedWord || operandKeywords.has(k)
+  }
+  if (k >= K.FirstLiteralToken && k <= K.LastLiteralToken) return true
+  if ([K.TemplateTail, K.CloseParenToken, K.CloseBracketToken, K.CloseBraceToken].includes(k)) return true
+  // Postfix operators stay on the line of their operand.
+  if ([K.ExclamationToken, K.PlusPlusToken, K.MinusMinusToken].includes(k)) return operand && !lineBreak
+  return false
+}
+
 // Token boundaries keep comments, templates and punctuation in expressions opaque.
 function tokens(source) {
   const s = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source)
   const result = []
   const templates = []
   let depth = 0
+  let operand = false,
+    prev = K.Unknown
   for (let k; (k = s.scan()) !== ts.SyntaxKind.EndOfFileToken; ) {
     if (k === ts.SyntaxKind.CloseBraceToken && templates.at(-1) === depth) {
       k = s.reScanTemplateToken(false)
       if (k === ts.SyntaxKind.TemplateTail) templates.pop()
     } else if (k === ts.SyntaxKind.TemplateHead) templates.push(depth)
+    else if (!operand && (k === K.SlashToken || k === K.SlashEqualsToken)) k = s.reScanSlashToken()
     const word = s.getTokenText()
     if (["}", ")", "]"].includes(word)) depth--
     result.push({ word, depth, at: s.getTokenPos(), end: s.getTextPos(), value: s.getTokenValue() })
     if (["{", "(", "["].includes(word)) depth++
+    operand = endsOperand(k, word, prev, operand, s.hasPrecedingLineBreak())
+    prev = k
   }
   return result
 }
 
 function fields(body, error) {
-  return body
-    .split(/[;\n]/)
-    .filter((s) => s.trim())
-    .map((part) => {
-      const [name, type = ""] = part.split(":").map((x) => x.trim())
-      const bounds = /^int\s+where\s+(-?\d+)\.\.(-?\d+)$/.exec(type)
-      if (bounds) {
-        const min = Number(bounds[1]),
-          max = Number(bounds[2])
-        if (min > max || ![min, max].every(Number.isSafeInteger))
-          error("RV1005", "Invalid range for " + name)
-        return { name, min, max }
-      }
-      if (type === "boolean") return { name, values: [false, true] }
-      const alternatives = tokens(type)
-      if (
-        alternatives.length &&
-        alternatives.every((t, i) => (i % 2 ? t.word === "|" : /^["']/.test(t.word)))
-      )
-        return { name, values: alternatives.filter((_, i) => !(i % 2)).map((t) => t.value) }
-      return { name }
-    })
+  // Only separators outside literals and nested schemas divide fields.
+  const parts = []
+  let start = 0,
+    end = 0
+  for (const t of tokens(body)) {
+    if (!t.depth && (t.word === ";" || body.slice(end, t.at).includes("\n"))) {
+      if (end > start) parts.push(body.slice(start, end))
+      start = t.word === ";" ? t.end : t.at
+    }
+    end = t.end
+  }
+  if (end > start) parts.push(body.slice(start, end))
+  return parts.map((part) => {
+    const colon = part.indexOf(":")
+    const name = (colon < 0 ? part : part.slice(0, colon)).trim()
+    const type = colon < 0 ? "" : part.slice(colon + 1).trim()
+    const bounds = /^int\s+where\s+(-?\d+)\.\.(-?\d+)$/.exec(type)
+    if (bounds) {
+      const min = Number(bounds[1]),
+        max = Number(bounds[2])
+      if (min > max || ![min, max].every(Number.isSafeInteger))
+        error("RV1005", "Invalid range for " + name)
+      return { name, min, max }
+    }
+    if (type === "boolean") return { name, values: [false, true] }
+    const alternatives = tokens(type)
+    if (
+      alternatives.length &&
+      alternatives.every((t, i) => (i % 2 ? t.word === "|" : /^["']/.test(t.word)))
+    )
+      return { name, values: alternatives.filter((_, i) => !(i % 2)).map((t) => t.value) }
+    return { name }
+  })
 }
 
 function findAmbient(expr) {
@@ -101,7 +142,10 @@ export function lower({ source, fileName }) {
     )
       for (const d of n.declarationList.declarations) external.add(d.name.getText(module))
     if (
-      (ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n)) &&
+      // A local in another function cannot replace a module-level helper.
+      ((ts.isFunctionDeclaration(n) && ts.isSourceFile(n.parent)) ||
+        (ts.isVariableDeclaration(n) && ts.isVariableStatement(n.parent.parent) &&
+          ts.isSourceFile(n.parent.parent.parent))) &&
       n.name &&
       ts.isIdentifier(n.name)
     )

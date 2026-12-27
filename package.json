@@ -27,7 +27,7 @@
     "build": "node bin/rulevibe.mjs build examples/*.rule",
     "test": "node bin/rulevibe.mjs test examples/*.rule",
     "fuzz": "node bin/rulevibe.mjs fuzz examples/*.rule",
-    "explore": "node bin/rulevibe.mjs explore examples/*.rule",
+    "explore": "node bin/rulevibe.mjs explore examples/*.rule && node --test test/explore.browser.mjs",
     "verify": "node --test test/*.test.mjs"
   },
   "dependencies": {
