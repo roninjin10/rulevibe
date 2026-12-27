@@ -139,6 +139,17 @@ test("allMatches preserves rule order and uses fallback when no rule matches", (
   assert.deepEqual(e.decide(0).outcome, ["fallback"])
 })
 
+test("highestPriority breaks ties between overlapping guards in source order", () => {
+  const positive = { name: "Positive", priority: 5, when: (x) => x > 0, then: () => "positive" }
+  const even = { name: "Even", priority: 5, when: (x) => x % 2 === 0, then: () => "even" }
+  const fallback = { name: "Fallback", priority: 0, then: () => "fallback" }
+  for (const [first, second] of [[positive, even], [even, positive]]) {
+    const decision = define("Demo", Schema.Number, [], "highestPriority", [first, second, fallback]).decide(2)
+    assert.equal(decision.outcome, first.then())
+    assert.deepEqual(decision.trace.steps.map((step) => step.won), [true, false, false])
+  }
+})
+
 test("direct definitions mark the selected row even when labels repeat", () => {
   const rules = [
     { name: "Same", priority: 1, when: (x) => x >= 1, then: () => "first" },
