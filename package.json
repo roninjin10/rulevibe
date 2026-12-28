@@ -23,6 +23,7 @@
     "node": ">=26.15.1"
   },
   "scripts": {
+    "bench": "node bench/lower.mjs",
     "check": "node bin/rulevibe.mjs check examples/*.rule",
     "build": "node bin/rulevibe.mjs build examples/*.rule",
     "test": "node bin/rulevibe.mjs test examples/*.rule",
