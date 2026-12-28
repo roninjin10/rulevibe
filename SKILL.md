@@ -17,3 +17,10 @@ Start with the closest example in `examples/`. Read `docs/language.md` for gramm
 8. Run `explore` with Playwright Chromium installed. Open the standalone HTML in `dist/`, verify the changed winner and save evidence. Review replay facts for sensitive information before sharing.
 
 For compiler edits run `npm run verify`. For changes to the example domains also run `npm run build && node test/exhaustive.mjs`. Keep the deliberately failing stacking fixture intact. Report execution counts separately from exhaustive checks.
+
+## Tested diagnostic
+
+<!-- smithers:examples -->
+- Two rules cannot have identical guards at the same priority. The compiler reports `RV1002`. [Test](test/docs.test.mjs#L23)
+<!-- tests 1c5e3c0eed729bc6664189d16e8b4e57b5a45deb7a4d50ba8778e1095f0962e4 -->
+<!-- /smithers:examples -->

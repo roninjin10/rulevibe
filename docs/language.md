@@ -117,3 +117,10 @@ const { code, diagnostics, segments } = lower({fileName:"access.rule", source})
 This is the synchronous, pure [VIP-84 proposal](https://github.com/smithersai/vibelang/blob/vibe/docs/design/vips/0084-project-file-types.md) interface. Each copied expression segment records one-based source and lowered spans with equal lengths. Line N remains line N. The CLI remaps columns inside segments and uses column 1 for generated scaffolding. Treat any diagnostic as a failed translation.
 
 VibeLang 0.0.16 requires a CLI adapter. Run from the root of a writable ESM project. The adapter exclusively creates temporary `*.rule.vibe` files beside inputs to preserve relative imports, invokes the pinned compiler and cleans them up. `check` uses `--noEmit`. Emitting commands put JS and `.d.vibe.ts` sidecars under `dist/` mirroring source directories. `build` and `explore` also bundle a single offline HTML per input through esbuild. `explore` launches Chromium and writes screenshots in `docs/evidence/`. Set `CHROMIUM_PATH` to select an existing binary. Use `prompt` to print the agent guide.
+
+## Tested diagnostic
+
+<!-- smithers:examples -->
+- Two rules cannot have identical guards at the same priority. The compiler reports `RV1002`. [Test](../test/docs.test.mjs#L23)
+<!-- tests 1c5e3c0eed729bc6664189d16e8b4e57b5a45deb7a4d50ba8778e1095f0962e4 -->
+<!-- /smithers:examples -->
