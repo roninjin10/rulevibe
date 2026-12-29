@@ -26,13 +26,18 @@ function endsOperand(k, word, prev, operand, lineBreak) {
   return false
 }
 
+const controlKeywords = new Set([K.IfKeyword, K.ForKeyword, K.WhileKeyword, K.WithKeyword])
+
 // Token boundaries keep comments, templates and punctuation in expressions opaque.
 function tokens(source) {
   const s = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source)
   const result = []
   const templates = []
+  // One entry per open parenthesis: the control keyword or Unknown.
+  const parens = []
   let depth = 0
   let operand = false,
+    header = K.Unknown,
     prev = K.Unknown
   for (let k; (k = s.scan()) !== ts.SyntaxKind.EndOfFileToken; ) {
     if (k === ts.SyntaxKind.CloseBraceToken && templates.at(-1) === depth) {
@@ -44,7 +49,17 @@ function tokens(source) {
     if (["}", ")", "]"].includes(word)) depth--
     result.push({ word, depth, at: s.getTokenPos(), end: s.getTextPos(), value: s.getTokenValue() })
     if (["{", "(", "["].includes(word)) depth++
-    operand = endsOperand(k, word, prev, operand, s.hasPrecedingLineBreak())
+    // Only the separator of a for-of loop starts its iterable expression.
+    const separator = k === K.OfKeyword && parens.at(-1) === K.ForKeyword &&
+      operand && prev !== K.DotToken && prev !== K.QuestionDotToken &&
+      ![K.ConstKeyword, K.LetKeyword, K.VarKeyword].includes(prev)
+    operand = !separator && endsOperand(k, word, prev, operand, s.hasPrecedingLineBreak())
+    if (k === K.OpenParenToken) parens.push(header)
+    // A statement follows a control header, so a slash there starts a regex.
+    else if (k === K.CloseParenToken && parens.pop()) operand = false
+    // Property names such as o.if are operands; "for await (" keeps its header.
+    if (header !== K.ForKeyword || k !== K.AwaitKeyword)
+      header = !operand && controlKeywords.has(k) ? k : K.Unknown
     prev = k
   }
   return result
