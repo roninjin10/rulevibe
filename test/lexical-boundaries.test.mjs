@@ -63,3 +63,24 @@ test("of separates loop bindings but also works as an ordinary name", () => {
     check(prefix);
   }
 });
+
+test("a regex after a block leaves the following declarations visible", () => {
+  for (const prefix of [
+    "{} /{id/.test(text);",
+    "if (ok) { run(); } /{id/.test(text);",
+    "switch (value) {} /{id/.test(text);",
+    "try {} catch {} /{id/.test(text);",
+    "function f() {} /{id/.test(text);",
+    "const hits = [.../{id/.exec(text) ?? []];",
+  ]) check(prefix);
+});
+
+test("a slash after a value still divides, including after a generic assertion", () => {
+  for (const prefix of [
+    "const n = {} / 2; // object",
+    "const n = function() {} / 2; // expression",
+    "function f(x) { return x as Unit<T> / 2 } // ratio",
+    "function f(x) { return x as A<B<C>> / 2 } // nested",
+    "const above = value > /{id/.test(text);",
+  ]) check(prefix);
+});

@@ -28,8 +28,26 @@ function endsOperand(k, word, prev, operand, lineBreak) {
 
 const controlKeywords = new Set([K.IfKeyword, K.ForKeyword, K.WhileKeyword, K.WithKeyword])
 
+// A slash after } can start a statement or divide an object. After >
+// it can follow a comparison or a type assertion. Ask the TypeScript
+// parser once per source, and only if we encounter an ambiguous slash.
+function regexOffsets(source) {
+  const file = ts.createSourceFile("input.ts", source, ts.ScriptTarget.Latest)
+  const offsets = new Set()
+  const pending = [file]
+  while (pending.length) {
+    const node = pending.pop()
+    if (ts.isRegularExpressionLiteral(node)) offsets.add(node.getStart(file))
+    else ts.forEachChild(node, (child) => {
+      pending.push(child)
+    })
+  }
+  return offsets
+}
+
 // Token boundaries keep comments, templates and punctuation in expressions opaque.
 function tokens(source) {
+  let regexes
   const s = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source)
   const result = []
   const templates = []
@@ -44,7 +62,13 @@ function tokens(source) {
       k = s.reScanTemplateToken(false)
       if (k === ts.SyntaxKind.TemplateTail) templates.pop()
     } else if (k === ts.SyntaxKind.TemplateHead) templates.push(depth)
-    else if (!operand && (k === K.SlashToken || k === K.SlashEqualsToken)) k = s.reScanSlashToken()
+    else if (k === K.SlashToken || k === K.SlashEqualsToken) {
+      const ambiguous = prev === K.CloseBraceToken || prev === K.GreaterThanToken
+      const startsRegex = ambiguous
+        ? (regexes ??= regexOffsets(source)).has(s.getTokenPos())
+        : !operand
+      if (startsRegex) k = s.reScanSlashToken()
+    }
     const word = s.getTokenText()
     if (["}", ")", "]"].includes(word)) depth--
     result.push({ word, depth, at: s.getTokenPos(), end: s.getTextPos(), value: s.getTokenValue() })
