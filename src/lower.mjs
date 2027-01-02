@@ -510,7 +510,13 @@ export function lower({ source, fileName }) {
       )
       if (cells.length !== table.columns.length || before === table.remaining.length)
         error("RV1003", "Shadowed or invalid table row")
-      name = table.name + " · " + cells.join(" / ").replaceAll('"', "")
+      // Keep literal quotes when removing them would hide a wildcard or cell boundary.
+      const labels = cells.map((cell) =>
+        cell === '"_"' || cell.includes(" /") || cell.includes("/ ") || cell.includes('\\"')
+          ? cell
+          : cell.replaceAll('"', ""),
+      )
+      name = table.name + " · " + labels.join(" / ")
       priority = Number(m[2] ?? 0)
       guard = cells
         .map((v, j) => (v === "_" ? "true" : engine.arg + "." + table.columns[j] + " === " + v))
